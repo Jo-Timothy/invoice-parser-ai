@@ -4,7 +4,7 @@ from typing import Literal
 from fastapi import FastAPI, File, Header, HTTPException, Query, UploadFile, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from app import db
+from app import db, telegram_bot
 from app.extractor import SUPPORTED_MIME_TYPES, extract_invoice_from_bytes
 from app.guardrails import run_invoice_guardrails
 from app.logging_config import get_logger, log_event
@@ -142,6 +142,20 @@ async def parse_invoice(
             },
         )
 
+    telegram_message_id: int | None = None
+    if saved:
+        try:
+            telegram_message_id = telegram_bot.send_approval_request(saved)
+        except Exception as exc:
+            log_event(
+                logger,
+                logging.WARNING,
+                "Failed to send Telegram approval notification",
+                correlation_id=correlation_id,
+                invoice_id=invoice_id,
+                error=str(exc),
+            )
+
     log_event(
         logger,
         logging.INFO,
@@ -153,6 +167,7 @@ async def parse_invoice(
         total=extraction.total,
         math_check_passed=guardrail.math_check_passed,
         warnings_count=len(guardrail.warnings),
+        telegram_notified=telegram_message_id is not None,
     )
     return JSONResponse(
         status_code=status.HTTP_201_CREATED,
@@ -162,6 +177,7 @@ async def parse_invoice(
             "invoice_id": invoice_id,
             "math_check_passed": guardrail.math_check_passed,
             "warnings": guardrail.warnings,
+            "telegram_notified": telegram_message_id is not None,
             "invoice": saved,
             "correlation_id": correlation_id,
         },
